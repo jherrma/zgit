@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const Communication = @import("../models/Communication.zig").Communication;
+const Diagnostic = @import("../models/Diagnostic.zig").Diagnostic;
 const Repository = @import("../models/Repository.zig").Repository;
 const errors_module = @import("../models/errors.zig");
 
@@ -77,9 +78,9 @@ pub fn discover_at_dir(communication: Communication, working_directory: std.Io.D
     unreachable;
 }
 
-pub fn discover(communication: Communication, path: ?[:0]const u8) !*Repository {
+pub fn discover(communication: Communication, path: ?[:0]const u8, diagnostic: *Diagnostic) !*Repository {
     const target_directory = get_working_directory(communication, path) catch |err| {
-        try communication.stderr.print("could not open dir due to {any}\n", .{err});
+        diagnostic.set("could not open dir due to {any}", .{err});
         return errors_module.DiscoverRepositoryErrors.OpenDirError;
     };
 

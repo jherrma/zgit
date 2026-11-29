@@ -1,6 +1,8 @@
 const std = @import("std");
 
 const Communication = @import("../models/Communication.zig").Communication;
+const Diagnostic = @import("../models/Diagnostic.zig").Diagnostic;
+const ZGitError = @import("../models/errors.zig").ZGitError;
 const ObjectType = @import("../models/enums.zig").ObjectType;
 const Repository = @import("../models/Repository.zig").Repository;
 
@@ -30,31 +32,31 @@ const HashObjectSwitches = struct {
 
 const tmp_dir = "objects/tmp_obj";
 
-pub fn hash_object(communication: Communication, command: command_envelope_module.CommandEnvelope) !u8 {
+pub fn hash_object(communication: Communication, command: command_envelope_module.CommandEnvelope, diagnostic: *Diagnostic) !void {
     if (command.parameters.len == 0) {
-        try communication.stderr.print("usage: zgit hash-object [-t <type>] [-w] [--stdin] [--] <path>...\n", .{});
-        return 1;
+        diagnostic.set("usage: zgit hash-object [-t <type>] [-w] [--stdin] [--] <path>...", .{});
+        return ZGitError.IncorrectParameters;
     }
 
-    const hash_parameters = try parse_parameters(communication, command.parameters);
+    const hash_parameters = try parse_parameters(communication, command.parameters, diagnostic);
 
     if (hash_parameters.switches.is_unknown_parameter) {
-        return 1;
+        return ZGitError.IncorrectParameters;
     }
 
-    const repository = discover_repository_module.discover(communication, null) catch |err| {
-        try communication.stderr.print("could not open repository due to {any}\n", .{err});
-        return 1;
+    const repository = discover_repository_module.discover(communication, null, diagnostic) catch |err| {
+        diagnostic.set("could not open repository due to {any}", .{err});
+        return ZGitError.OpenRepositoryError;
     };
 
     for (hash_parameters.file_paths) |path| {
-        _ = try hash_file(communication, hash_parameters.switches, path, repository);
+        _ = try hash_file(communication, hash_parameters.switches, path, repository, diagnostic);
     }
 
-    return 0;
+    return;
 }
 
-fn parse_parameters(communication: Communication, parameters: []const [:0]const u8) !HashObjectParameters {
+fn parse_parameters(communication: Communication, parameters: []const [:0]const u8, diagnostic: *Diagnostic) !HashObjectParameters {
     var path_index: usize = 0;
     var paths = try communication.allocator.alloc([:0]const u8, parameters.len);
 
@@ -81,7 +83,7 @@ fn parse_parameters(communication: Communication, parameters: []const [:0]const 
         }
 
         if (std.mem.eql(u8, "--stdin", param)) {
-            try communication.stderr.print("error: stdin is not yet implemented\n", .{});
+            diagnostic.set("stdin is not yet implemented", .{});
             hash_object_parameters.switches.is_unknown_parameter = true;
             return hash_object_parameters;
 
@@ -94,7 +96,7 @@ fn parse_parameters(communication: Communication, parameters: []const [:0]const 
             hash_object_parameters.switches.is_type = true;
 
             if (i + 1 > parameters.len - 1) {
-                try communication.stderr.print("error: switch 't' requires a value\n", .{});
+                diagnostic.set("switch 't' requires a value", .{});
                 hash_object_parameters.switches.is_unknown_parameter = true;
                 return hash_object_parameters;
             }
@@ -102,7 +104,7 @@ fn parse_parameters(communication: Communication, parameters: []const [:0]const 
             const converted_object_type = std.meta.stringToEnum(ObjectType, parameters[i + 1]);
 
             if (converted_object_type == null) {
-                try communication.stderr.print("error: switch 't' requires a value\n", .{});
+                diagnostic.set("switch 't' requires a value", .{});
                 hash_object_parameters.switches.is_unknown_parameter = true;
                 return hash_object_parameters;
             }
@@ -117,7 +119,7 @@ fn parse_parameters(communication: Communication, parameters: []const [:0]const 
         }
 
         if (param[0] == '-') {
-            try communication.stderr.print("error: unknown switch '{s}'\n", .{param[1..]});
+            diagnostic.set("unknown switch '{s}'", .{param[1..]});
             hash_object_parameters.switches.is_unknown_parameter = true;
             return hash_object_parameters;
         }
@@ -132,21 +134,21 @@ fn parse_parameters(communication: Communication, parameters: []const [:0]const 
     return hash_object_parameters;
 }
 
-fn hash_file(communication: Communication, switches: HashObjectSwitches, path: [:0]const u8, repository: *Repository) !u8 {
+fn hash_file(communication: Communication, switches: HashObjectSwitches, path: [:0]const u8, repository: *Repository, diagnostic: *Diagnostic) !void {
     const file = std.Io.Dir.cwd().openFile(communication.io, path, .{ .mode = .read_only }) catch |err| {
         if (err == std.Io.File.OpenError.FileNotFound) {
-            try communication.stderr.print("fatal: could not open '{s}' for reading: No such file or directory\n", .{path});
-            return 1;
+            diagnostic.set("could not open '{s}' for reading: No such file or directory", .{path});
+            return err;
         }
 
         if (err == std.Io.File.OpenError.IsDir) {
-            try communication.stderr.print("fatal: could not open '{s}' for reading: File is a directory\n", .{path});
-            return 1;
+            diagnostic.set("could not open '{s}' for reading: File is a directory", .{path});
+            return err;
         }
 
         if (err == std.Io.File.OpenError.AccessDenied) {
-            try communication.stderr.print("fatal: could not open '{s}' for reading: Access denied\n", .{path});
-            return 1;
+            diagnostic.set("could not open '{s}' for reading: Access denied", .{path});
+            return err;
         }
 
         return err;
@@ -221,7 +223,7 @@ fn hash_file(communication: Communication, switches: HashObjectSwitches, path: [
         try write_to_disk(communication, repository, &hash_string);
     }
 
-    return 0;
+    return;
 }
 
 fn get_compressor(communication: Communication, writer: *std.Io.Writer) !*std.compress.flate.Compress {

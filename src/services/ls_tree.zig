@@ -1,6 +1,8 @@
 const std = @import("std");
 
 const Communication = @import("../models/Communication.zig").Communication;
+const Diagnostic = @import("../models/Diagnostic.zig").Diagnostic;
+const ZGitError = @import("../models/errors.zig").ZGitError;
 const ObjectType = @import("../models/enums.zig").ObjectType;
 const Repository = @import("../models/Repository.zig").Repository;
 const TreeEntry = @import("../models/tree_entry.zig").TreeEntry;
@@ -17,31 +19,29 @@ const LsTreeOptions = struct {
     unknown_option: bool,
 };
 
-pub fn ls_tree(communication: Communication, command: command_envelope_module.CommandEnvelope) !u8 {
+pub fn ls_tree(communication: Communication, command: command_envelope_module.CommandEnvelope, diagnostic: *Diagnostic) !void {
     // example command: git ls-tree 832eb0ee5f4e4e02fbd0f671014247066dbdf102 -r --name-only
 
     if (command.parameters.len < 1) {
-        try communication.stderr.print("usage: zgit ls-tree [<options>] <tree-ish>\n", .{});
-        try communication.stderr.print("\tzgit ls-tree (-r | --name-only) <object>\n", .{});
-        return 0;
+        diagnostic.set("usage: zgit ls-tree [<options>] <tree-ish>\n\tzgit ls-tree (-r | --name-only) <object>", .{});
+        return ZGitError.IncorrectParameters;
     }
 
-    const ls_tree_options = try parse_parameters(communication, command);
+    const ls_tree_options = try parse_parameters(command, diagnostic);
 
     if (ls_tree_options.unknown_option) {
-        try communication.stderr.print("error: unknown switch '{s}'\n", .{command.parameters[0]});
-        return 1;
+        return ZGitError.IncorrectParameters;
     }
 
     if (ls_tree_options.object_hash.len < 4) {
-        try communication.stderr.print("fatal: Not a valid object name {s}\n", .{command.parameters[1]});
-        return 1;
+        diagnostic.set("not a valid object name {s}", .{command.parameters[1]});
+        return ZGitError.InvalidObject;
     }
 
-    return try print_tree(communication, ls_tree_options, ls_tree_options.object_hash, "");
+    return try print_tree(communication, ls_tree_options, ls_tree_options.object_hash, "", diagnostic);
 }
 
-fn parse_parameters(communication: Communication, command: command_envelope_module.CommandEnvelope) !LsTreeOptions {
+fn parse_parameters(command: command_envelope_module.CommandEnvelope, diagnostic: *Diagnostic) !LsTreeOptions {
     var ls_tree_options = LsTreeOptions{
         .object_hash = "",
         .name_only = false,
@@ -61,7 +61,7 @@ fn parse_parameters(communication: Communication, command: command_envelope_modu
         }
 
         if (param[0] == '-') {
-            try communication.stderr.print("error: unknown switch '{s}'\n", .{param[1..]});
+            diagnostic.set("unknown switch '{s}'", .{param[1..]});
             ls_tree_options.unknown_option = true;
             return ls_tree_options;
         }
@@ -70,7 +70,7 @@ fn parse_parameters(communication: Communication, command: command_envelope_modu
             ls_tree_options.object_hash = param;
             continue;
         } else {
-            try communication.stderr.print("only one object hash at a time is supported\n", .{});
+            diagnostic.set("only one object hash at a time is supported", .{});
             ls_tree_options.unknown_option = true;
             return ls_tree_options;
         }
@@ -79,8 +79,8 @@ fn parse_parameters(communication: Communication, command: command_envelope_modu
     return ls_tree_options;
 }
 
-fn print_tree(communication: Communication, ls_tree_options: LsTreeOptions, object_hash: []const u8, prefix: []const u8) !u8 {
-    const object_file_handle = try object_helper_module.get_git_object(communication, object_hash, null);
+fn print_tree(communication: Communication, ls_tree_options: LsTreeOptions, object_hash: []const u8, prefix: []const u8, diagnostic: *Diagnostic) !void {
+    const object_file_handle = try object_helper_module.get_git_object(communication, object_hash, null, diagnostic);
 
     defer object_file_handle.close(communication.io);
 
@@ -88,8 +88,8 @@ fn print_tree(communication: Communication, ls_tree_options: LsTreeOptions, obje
 
     const type_section = try decompressor.reader.takeDelimiterExclusive(' ');
     if (!std.mem.eql(u8, type_section, "tree")) {
-        try communication.stderr.print("fatal: not a tree object", .{});
-        return 1;
+        diagnostic.set("not a tree object {s}", .{object_hash});
+        return ZGitError.InvalidObject;
     }
 
     const size_string = try decompressor.reader.takeDelimiterExclusive(0x00);
@@ -111,16 +111,13 @@ fn print_tree(communication: Communication, ls_tree_options: LsTreeOptions, obje
 
         if (ls_tree_options.recursive and std.mem.eql(u8, object_type_name, "tree")) {
             const child_prefix = try std.fmt.allocPrint(communication.allocator, "{s}/", .{path});
-            const status = try print_tree(communication, ls_tree_options, hash_string[0..], child_prefix);
-            if (status != 0) {
-                return status;
-            }
+            try print_tree(communication, ls_tree_options, hash_string[0..], child_prefix, diagnostic);
         } else {
             try print_tree_line(communication, ls_tree_options, entry, hash_string[0..], object_type_name, path);
         }
     }
 
-    return 0;
+    return;
 }
 
 fn print_tree_line(communication: Communication, ls_tree_options: LsTreeOptions, entry: TreeEntry, hash_string: []const u8, object_type_name: [:0]const u8, path: []const u8) !void {

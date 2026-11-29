@@ -5,8 +5,9 @@ const discover_repository_module = @import("discover_repository.zig");
 const object_helper_module = @import("../utils/object_helper.zig");
 
 const Communication = @import("../models/Communication.zig").Communication;
+const Diagnostic = @import("../models/Diagnostic.zig").Diagnostic;
 const Repository = @import("../models/Repository.zig").Repository;
-const OpenObjectError = @import("../models/errors.zig").OpenObjectError;
+const ZGitError = @import("../models/errors.zig").ZGitError;
 const tree_iterator_module = @import("../utils/tree_iterator.zig");
 
 const exists_flag = "-e";
@@ -24,41 +25,40 @@ const CatFlag = enum {
 
 /// Implementation of the cat-file command
 /// As of now, it only supports -p, -t, -s and -e as arguments
-pub fn cat_file(communication: Communication, command: command_envelope_module.CommandEnvelope) !u8 {
+pub fn cat_file(communication: Communication, command: command_envelope_module.CommandEnvelope, diagnostic: *Diagnostic) !void {
     if (command.parameters.len < 2) {
-        try communication.stderr.print("usage: zgit cat-file <type> <object>\n", .{});
-        try communication.stderr.print("\tzgit cat-file (-e | -p | -t | -s) <object>\n", .{});
-        return 0;
+        diagnostic.set("usage: zgit cat-file <type> <objecet>\n\tzgit cat-file (-e | -p | -t | -s) <object>", .{});
+        return ZGitError.IncorrectParameters;
     }
 
     const flag = if (std.mem.eql(u8, command.parameters[0], exists_flag)) CatFlag.exists else if (std.mem.eql(u8, command.parameters[0], print_flag)) CatFlag.print else if (std.mem.eql(u8, command.parameters[0], type_flag)) CatFlag.type_flag else if (std.mem.eql(u8, command.parameters[0], size_flag)) CatFlag.size else CatFlag.unknown;
 
     if (flag == CatFlag.unknown) {
-        try communication.stderr.print("error: unknown switch '{s}'\n", .{command.parameters[0]});
-        return 1;
+        diagnostic.set("unknown switch '{s}'", .{command.parameters[0]});
+        return ZGitError.IncorrectParameters;
     }
 
     if (command.parameters[1].len < 4) {
-        try communication.stderr.print("fatal: Not a valid object name {s}\n", .{command.parameters[1]});
-        return 1;
+        diagnostic.set("not a valid object name {s}", .{command.parameters[1]});
+        return ZGitError.InvalidObject;
     }
 
     const object_hash = command.parameters[1];
-    const object_file_handle = try object_helper_module.get_git_object(communication, object_hash, null);
+    const object_file_handle = try object_helper_module.get_git_object(communication, object_hash, null, diagnostic);
 
     defer object_file_handle.close(communication.io);
 
     const decompressor = try object_helper_module.get_decompressor(communication, object_file_handle);
 
     switch (flag) {
-        CatFlag.exists => return 0,
+        CatFlag.exists => return,
         CatFlag.size => try size(communication, decompressor),
         CatFlag.type_flag => try object_type(communication, decompressor),
         CatFlag.print => try print(communication, decompressor),
-        CatFlag.unknown => return 1,
+        CatFlag.unknown => return ZGitError.IncorrectParameters,
     }
 
-    return 0;
+    return;
 }
 
 fn size(communication: Communication, decompressor: *std.compress.flate.Decompress) !void {

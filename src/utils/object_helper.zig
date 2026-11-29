@@ -4,6 +4,7 @@ const command_envelope_module = @import("../models/command_envelope.zig");
 const discover_repository_module = @import("../services/discover_repository.zig");
 
 const Communication = @import("../models/Communication.zig").Communication;
+const Diagnostic = @import("../models/Diagnostic.zig").Diagnostic;
 const Repository = @import("../models/Repository.zig").Repository;
 const OpenObjectError = @import("../models/errors.zig").OpenObjectError;
 
@@ -59,14 +60,14 @@ pub fn get_decompressor(communication: Communication, file: std.Io.File) !*std.c
     return decompressor;
 }
 
-pub fn get_git_object(communication: Communication, object_hash: []const u8, path: ?[:0]const u8) !std.Io.File {
-    const repository = discover_repository_module.discover(communication, path) catch |err| {
-        try communication.stderr.print("could not open repository due to {any}\n", .{err});
+pub fn get_git_object(communication: Communication, object_hash: []const u8, path: ?[:0]const u8, diagnostic: *Diagnostic) !std.Io.File {
+    const repository = discover_repository_module.discover(communication, path, diagnostic) catch |err| {
+        diagnostic.set("could not open repository due to {any}", .{err});
         return err;
     };
 
     const object_file_handle = exists(communication, repository, object_hash) catch |err| {
-        try communication.stderr.print("fatal: Not a valid object name {s}\n", .{object_hash});
+        diagnostic.set("not a valid object name {s}", .{object_hash});
         return err;
     };
 

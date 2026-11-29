@@ -5,6 +5,6 @@ const std = @import("std");
 pub const Communication = struct {
     io: std.Io,
     stdout: *std.Io.Writer,
-    stderr: *std.Io.Writer,
+    // stderr: *std.Io.Writer, // removed from Communication in favor of the diagnostic pattern
     allocator: std.mem.Allocator,
 };
